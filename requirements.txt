@@ -1,0 +1,14 @@
+# 注意：RTX 50 系列 (Blackwell) / CUDA 12.8+ 环境请先使用以下命令安装 CUDA 版 PyTorch：
+# pip install torch --index-url https://download.pytorch.org/whl/cu128
+
+torch
+numpy
+scikit-learn
+matplotlib
+seaborn
+onnx
+onnxscript
+onnxruntime
+thop
+streamlit
+plotly

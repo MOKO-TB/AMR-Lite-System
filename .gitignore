@@ -1,0 +1,25 @@
+# 原始大型数据集（禁止提交至 Git）
+data/raw/*.pkl
+data/raw/*.tar*
+data/raw/*.zip
+
+# Python 编译与缓存产物
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+build/
+dist/
+
+# 虚拟环境
+.venv/
+venv/
+env/
+
+# IDE、系统与临时文件
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+.ipynb_checkpoints/
+*.log
