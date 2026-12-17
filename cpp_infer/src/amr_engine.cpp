@@ -77,9 +77,27 @@ void AMREngine::normalize_iq_l2(const float* raw_iq, float* norm_iq, size_t n) {
     }
 }
 
-InferResult AMREngine::infer_one(const float* raw_iq_2x128) {
-    normalize_iq_l2(raw_iq_2x128, input_buf_.data(), kInputSize);
+void AMREngine::normalize_iq_split_l2(
+    const float* raw_i,
+    const float* raw_q,
+    float* norm_iq,
+    size_t seq_len
+) {
+    double sum_sq = 0.0;
+    for (size_t i = 0; i < seq_len; ++i) {
+        const double vi = static_cast<double>(raw_i[i]);
+        const double vq = static_cast<double>(raw_q[i]);
+        sum_sq += vi * vi + vq * vq;
+    }
+    const float denom = static_cast<float>(std::sqrt(sum_sq)) + kL2Eps;
+    const float inv_denom = 1.0f / denom;
+    for (size_t i = 0; i < seq_len; ++i) {
+        norm_iq[i] = raw_i[i] * inv_denom;
+        norm_iq[seq_len + i] = raw_q[i] * inv_denom;
+    }
+}
 
+InferResult AMREngine::run_bound_session() {
     const char* input_names[] = {input_name_.c_str()};
     const char* output_names[] = {output_name_.c_str()};
 
@@ -119,6 +137,16 @@ InferResult AMREngine::infer_one(const float* raw_iq_2x128) {
     return res;
 }
 
+InferResult AMREngine::infer_one(const float* raw_iq_2x128) {
+    normalize_iq_l2(raw_iq_2x128, input_buf_.data(), kInputSize);
+    return run_bound_session();
+}
+
+InferResult AMREngine::infer_one_split(const float* raw_i, const float* raw_q) {
+    normalize_iq_split_l2(raw_i, raw_q, input_buf_.data(), kSeqLen);
+    return run_bound_session();
+}
+
 std::vector<StreamWindowResult> AMREngine::infer_stream(
     const float* raw_i,
     const float* raw_q,
@@ -134,12 +162,8 @@ std::vector<StreamWindowResult> AMREngine::infer_stream(
     }
 
     results.reserve((total_len - kSeqLen) / stride + 1);
-    std::array<float, kInputSize> window_raw{};
-
     for (size_t start = 0; start + kSeqLen <= total_len; start += stride) {
-        std::copy_n(raw_i + start, kSeqLen, window_raw.data());
-        std::copy_n(raw_q + start, kSeqLen, window_raw.data() + kSeqLen);
-        InferResult r = infer_one(window_raw.data());
+        InferResult r = infer_one_split(raw_i + start, raw_q + start);
         results.push_back(StreamWindowResult{start, r.pred_idx, r.pred_label, r.confidence});
     }
     return results;

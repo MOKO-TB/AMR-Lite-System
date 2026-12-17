@@ -43,6 +43,10 @@ struct StreamWindowResult {
 
 /**
  * @brief 基于 ONNX Runtime C++ API 的轻量级调制识别推理引擎（预分配固定 Buffer，单帧推理零堆内存分配）。
+ *
+ * @note 线程安全说明：单个 AMREngine 实例内部复用成员变量 input_buf_ / output_buf_，
+ * 适用于单线程低抖动流水线；多线程并发场景应共享只读 Ort::Session，并为每个工作线程
+ * 分配独立的 thread_local 或对象池 IO Buffer 与 Ort::Value。
  */
 class AMREngine {
 public:
@@ -54,12 +58,27 @@ public:
     static void normalize_iq_l2(const float* raw_iq, float* norm_iq, size_t n = kInputSize);
 
     /**
+     * @brief 直接对分离存储的 I/Q 指针切片执行 L2 能量归一化并写入连续 (2, 128) 目标缓冲（零中间拷贝）。
+     */
+    static void normalize_iq_split_l2(
+        const float* raw_i,
+        const float* raw_q,
+        float* norm_iq,
+        size_t seq_len = kSeqLen
+    );
+
+    /**
      * @brief 执行单帧 (2, 128) 实时推理（复用预分配输入/输出 Tensor）。
      */
     InferResult infer_one(const float* raw_iq_2x128);
 
     /**
-     * @brief 对连续 I/Q 信号流按固定步长做滑动窗口识别。
+     * @brief 直接对分离存储的 I/Q 切片执行零中间拷贝单帧推理。
+     */
+    InferResult infer_one_split(const float* raw_i, const float* raw_q);
+
+    /**
+     * @brief 对连续 I/Q 信号流按固定步长做滑动窗口识别（零中间窗拷贝）。
      */
     std::vector<StreamWindowResult> infer_stream(
         const float* raw_i,
@@ -69,6 +88,7 @@ public:
     );
 
 private:
+    InferResult run_bound_session();
     Ort::Env env_;
     Ort::Session session_{nullptr};
     Ort::MemoryInfo mem_info_{nullptr};
