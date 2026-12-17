@@ -54,6 +54,21 @@ flowchart LR
 > - **GRU 混合网络（`PET-CGDNN`）**：Weight-Only INT8 核心收益在于 **69.1% 体积压缩**（`88.21 KB`，极度适配 Flash 受限端侧）且高信噪比零精度损失；由于循环步间需 `DequantizeLinear` 反量化回 FP32 执行，单样本/批量计算不比 ONNX FP32 更快。
 > - **纯卷积网络（`1D-ResNet`）**：经过分层校准（`1,100` 条训练样本）的 **Static QDQ INT8** 能够触发 CPU INT8 SIMD 卷积内核——`B=1` 延迟降至 **`0.041 ms`**（比 ONNX FP32 快 **1.93×**，比 PyTorch 快 **9.3×**），`B=64` 吞吐飙升至 **`72,642 samples/s`（提速 3.65×）**，精度仅下降 `0.14%`。
 
+### 3. C++17 vs Python ONNX Runtime 端到端压测（单线程 CPU，`2,000` 次迭代）
+
+`cpp_infer/` 采用 **C++17 + CMake + ONNX Runtime C++ API** 实现预分配 `Ort::Value` 零拷贝/零堆分配推理引擎与连续 I/Q 滑窗检测（测试样本：`QPSK_10dB.npy`，含 L2 归一化 + ORT 推理 + Softmax）：
+
+| 模型 | 运行时 | Mean (ms) | P50 (ms) | P99 (ms) | 吞吐 (Frames/s) | C++ vs Py 加速比 |
+| :--- | :--- | ---: | ---: | ---: | ---: | :---: |
+| **PET-CGDNN FP32** | Python ORT 1.32 | `0.3860` | `0.3615` | `0.5136` | `2,590` | `1.00x` |
+| **PET-CGDNN FP32** | **C++17 ORT 1.32** | **`0.3300`** | **`0.3130`** | **`0.4667`** | **`3,030`** | **`1.17x`** |
+| **PET-CGDNN INT8 (Weight-Only)** | Python ORT 1.32 | `0.3908` | `0.3706` | `0.6322` | `2,559` | `1.00x` |
+| **PET-CGDNN INT8 (Weight-Only)** | **C++17 ORT 1.32** | **`0.3615`** | **`0.3428`** | **`0.5058`** | **`2,767`** | **`1.08x`** (P99 `1.25x`) |
+| **1D-ResNet FP32** | Python ORT 1.32 | `0.0925` | `0.0818` | `0.1521` | `10,816` | `1.00x` |
+| **1D-ResNet FP32** | **C++17 ORT 1.32** | **`0.0695`** | **`0.0608`** | `0.1713` | **`14,396`** | **`1.33x`** |
+| **1D-ResNet INT8 (Static QDQ)** | Python ORT 1.32 | `0.0586` | `0.0513` | `0.1061` | `17,053` | `1.00x` |
+| **1D-ResNet INT8 (Static QDQ)** | **C++17 ORT 1.32** | **`0.0414`** | **`0.0350`** | **`0.0704`** | **`24,179`** | **`1.42x`** (P99 `1.51x`) |
+
 ---
 
 ## 实验图表与结果分析
@@ -83,29 +98,45 @@ flowchart LR
 .
 ├── app/
 │   └── streamlit_app.py              # Streamlit 多域信号可视化与 ONNX 实时推理界面
+├── cpp_infer/
+│   ├── CMakeLists.txt                # C++17 + ONNX Runtime CMake 构建脚本
+│   ├── include/amr_engine.hpp        # 预分配 Tensor 零堆分配推理引擎接口
+│   └── src/
+│       ├── amr_engine.cpp            # L2 归一化、ORT 推理与连续 I/Q 滑窗流式检测
+│       └── main.cpp                  # .npy 读取、Mean/P50/P95/P99 延迟压测 CLI
 ├── data/
 │   ├── raw/
 │   │   └── RML2016.10a_dict.pkl      # 原始 RadioML2016.10a 数据集（Git 已忽略）
 │   └── sample_iq/                    # 导出的 20 个典型 .npy 演示样本 (2, 128)
 ├── results/
 │   ├── acc_vs_snr.png                # 全信噪比准确率对比折线图
+│   ├── pet_ablation.png              # PET 相位补偿消融与旋转前后星座对比图
 │   ├── cm_0db.png                    # 0 dB 归一化混淆矩阵
 │   ├── cm_10db.png                   # 10 dB 归一化混淆矩阵
+│   ├── ui_demo.png                   # Streamlit Web 实时推理界面实机截图
 │   ├── eval_metrics.json             # 全测试集详细评估指标
-│   └── benchmark.md                  # 复杂度与 CPU 推理基准测试报告
+│   ├── ablation_metrics.json         # PET 消融实验详细指标
+│   ├── benchmark.md                  # PET-CGDNN 复杂度与 CPU 延迟基准
+│   ├── ablation_and_ptq.md           # PET 消融与 Static QDQ 对比报告
+│   └── cpp_vs_python_benchmark.md    # C++17 vs Python ORT P99 压测报告
 ├── src/
 │   ├── dataset.py                    # 数据解析、6:2:2 分层划分与 L2 能量归一化
 │   ├── models/
-│   │   ├── pet_cgdnn.py              # PET-CGDNN 轻量级网络
+│   │   ├── pet_cgdnn.py              # PET-CGDNN 轻量级网络（支持 use_pet 消融）
 │   │   └── resnet1d.py               # 1D-ResNet 基线网络
 │   ├── train.py                      # 训练脚本（AdamW + CosineAnnealingLR + 早停）
 │   ├── evaluate.py                   # 测试集评估、绘图与样本导出
-│   └── export_onnx.py                # ONNX 导出、INT8 量化与 CPU 延迟基准
+│   ├── export_onnx.py                # ONNX 导出、INT8 量化与 CPU 延迟基准
+│   ├── ablation_and_ptq.py           # PET 消融与 1D-ResNet Static QDQ 量化对比
+│   └── benchmark_cpp_vs_py.py        # C++17 vs Python ONNX Runtime 同口径压测
 ├── weights/
 │   ├── pet_cgdnn_best.pth            # PET-CGDNN 最优 PyTorch 权重
+│   ├── cgdnn_no_pet_best.pth         # w/o PET 消融对照权重
 │   ├── resnet1d_best.pth             # 1D-ResNet 最优 PyTorch 权重
-│   ├── pet_cgdnn_fp32.onnx           # ONNX FP32 模型
-│   └── pet_cgdnn_int8.onnx           # ONNX INT8 量化模型
+│   ├── pet_cgdnn_fp32.onnx           # PET-CGDNN ONNX FP32 模型
+│   ├── pet_cgdnn_int8.onnx           # PET-CGDNN ONNX INT8 Weight-Only 模型
+│   ├── resnet1d_fp32.onnx            # 1D-ResNet ONNX FP32 模型
+│   └── resnet1d_int8_static.onnx     # 1D-ResNet ONNX INT8 Static QDQ 模型
 ├── PROJECT_SPEC.md                   # 项目全局技术规范
 └── requirements.txt                  # 依赖清单
 ```
@@ -141,4 +172,21 @@ python -m venv .venv
 
 # 导出 FP32/INT8 ONNX 模型并运行 CPU 基准测试
 .venv\Scripts\python.exe src/export_onnx.py
+
+# 运行 PET 消融实验与 1D-ResNet Static QDQ INT8 量化对比
+.venv\Scripts\python.exe src/ablation_and_ptq.py
+```
+
+### 4. 编译与运行 C++17 ONNX Runtime 端侧推理（Windows MSVC + CMake）
+下载 `onnxruntime-win-x64-1.32.0.zip` 解压至 `cpp_infer/third_party/onnxruntime/` 后：
+```powershell
+# 在 VS Developer Command Prompt (x64) 中配置与编译 Release 版
+cmake -S cpp_infer -B cpp_infer/build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build cpp_infer/build
+
+# 运行单样本推理 + 连续 I/Q 滑窗流式检测
+.\cpp_infer\build\amr_infer.exe --model weights/pet_cgdnn_int8.onnx --sample data/sample_iq/QPSK_10dB.npy --stream_demo
+
+# 同口径对比 Python ORT 与 C++17 ORT 的 Mean/P99 延迟与吞吐
+.venv\Scripts\python.exe src/benchmark_cpp_vs_py.py
 ```

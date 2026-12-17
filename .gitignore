@@ -23,3 +23,7 @@ env/
 Thumbs.db
 .ipynb_checkpoints/
 *.log
+
+# C++ ONNX Runtime SDK 与编译产物
+cpp_infer/third_party/
+cpp_infer/build/
