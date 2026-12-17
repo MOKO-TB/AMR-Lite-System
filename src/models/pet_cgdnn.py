@@ -21,6 +21,7 @@ class PETCGDNN(nn.Module):
         seq_len: int = 128,
         gru_hidden_size: int = 128,
         dropout: float = 0.2,
+        use_pet: bool = True,
     ) -> None:
         """初始化 PET-CGDNN 网络。
 
@@ -29,13 +30,15 @@ class PETCGDNN(nn.Module):
             seq_len: 单样本 I/Q 序列长度，默认 ``128``。
             gru_hidden_size: 单层 GRU 隐藏状态维度，默认 ``128``。
             dropout: 分类头前的 Dropout 比例，默认 ``0.2``。
+            use_pet: 是否启用 PET 相位旋转补偿层，默认 ``True``（消融实验设为 ``False``）。
         """
         super().__init__()
         self.num_classes = num_classes
         self.seq_len = seq_len
         self.gru_hidden_size = gru_hidden_size
+        self.use_pet = use_pet
 
-        self.pet_fc = nn.Linear(2 * seq_len, 1)
+        self.pet_fc: nn.Linear | None = nn.Linear(2 * seq_len, 1) if use_pet else None
 
         self.conv1 = nn.Conv2d(1, 75, kernel_size=(2, 8))
         self.bn1 = nn.BatchNorm2d(75)
@@ -63,6 +66,10 @@ class PETCGDNN(nn.Module):
         返回:
             ``(x_rot, theta)``：旋转补偿后的 ``(Batch, 2, 128)`` 张量与估计相位角 ``(Batch, 1)``。
         """
+        if self.pet_fc is None:
+            zeros_theta = torch.zeros((x.size(0), 1), device=x.device, dtype=x.dtype)
+            return x, zeros_theta
+
         theta = self.pet_fc(x.reshape(x.size(0), -1))
         cos_t = torch.cos(theta)
         sin_t = torch.sin(theta)

@@ -100,7 +100,7 @@ def parse_args() -> argparse.Namespace:
         "--model",
         type=str,
         default="pet_cgdnn",
-        choices=["pet_cgdnn", "resnet1d"],
+        choices=["pet_cgdnn", "cgdnn_no_pet", "resnet1d"],
         help="选择训练的模型架构",
     )
     parser.add_argument("--epochs", type=int, default=80, help="训练轮数（默认 80）")
